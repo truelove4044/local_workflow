@@ -1,0 +1,666 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Codex-Flow 測試面板</title>
+  <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f1117;
+      --surface: #1a1d27;
+      --border: #2a2d3a;
+      --text: #e1e4ed;
+      --muted: #8b8fa3;
+      --accent: #6c5ce7;
+      --accent-hover: #7c6ef7;
+      --danger: #e74c3c;
+      --success: #2ecc71;
+      --warn: #f39c12;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    #app { display: flex; height: 100vh; }
+
+    /* 側欄 */
+    .sidebar {
+      width: 280px;
+      min-width: 280px;
+      background: var(--surface);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+    }
+    .sidebar-header {
+      padding: 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .sidebar-header h2 { font-size: 14px; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; }
+    .project-list { flex: 1; overflow-y: auto; padding: 8px; }
+    .project-item {
+      padding: 10px 12px;
+      border-radius: 6px;
+      cursor: pointer;
+      margin-bottom: 4px;
+      transition: background 0.15s;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .project-item:hover { background: var(--border); }
+    .project-item.active { background: var(--accent); }
+    .project-item .name { font-size: 14px; }
+    .project-item .meta { font-size: 11px; color: var(--muted); }
+    .project-item.active .meta { color: rgba(255,255,255,0.7); }
+
+    /* 主區域 */
+    .main { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+    .toolbar {
+      padding: 12px 20px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .tab-bar {
+      display: flex;
+      border-bottom: 1px solid var(--border);
+    }
+    .tab {
+      padding: 10px 20px;
+      cursor: pointer;
+      font-size: 13px;
+      color: var(--muted);
+      border-bottom: 2px solid transparent;
+      transition: all 0.15s;
+    }
+    .tab:hover { color: var(--text); }
+    .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+
+    .content { flex: 1; overflow-y: auto; padding: 20px; }
+
+    /* 按鈕 */
+    .btn {
+      padding: 6px 14px;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 13px;
+      font-family: inherit;
+      transition: all 0.15s;
+    }
+    .btn-primary { background: var(--accent); color: #fff; }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-danger { background: var(--danger); color: #fff; }
+    .btn-danger:hover { opacity: 0.85; }
+    .btn-sm { padding: 4px 10px; font-size: 12px; }
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    /* 輸入 */
+    input, textarea, select {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 6px;
+      padding: 8px 12px;
+      font-family: inherit;
+      font-size: 13px;
+      outline: none;
+      transition: border-color 0.15s;
+    }
+    input:focus, textarea:focus, select:focus { border-color: var(--accent); }
+    textarea { resize: vertical; }
+
+    /* 表單行 */
+    .form-row { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; }
+    .form-row label { min-width: 70px; font-size: 13px; color: var(--muted); }
+    .form-row input, .form-row select { flex: 1; }
+
+    /* 狀態指示 */
+    .status-dot {
+      width: 8px; height: 8px; border-radius: 50%;
+      display: inline-block; margin-right: 6px;
+    }
+    .status-dot.ok { background: var(--success); }
+    .status-dot.err { background: var(--danger); }
+    .status-dot.loading { background: var(--warn); animation: pulse 1s infinite; }
+    @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.3; } }
+
+    /* 聊天區 */
+    .chat-box {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .chat-messages {
+      flex: 1;
+      overflow-y: auto;
+      padding: 16px;
+    }
+    .chat-msg {
+      margin-bottom: 12px;
+      padding: 10px 14px;
+      border-radius: 8px;
+      max-width: 85%;
+      font-size: 13px;
+      line-height: 1.6;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .chat-msg.user {
+      background: var(--accent);
+      margin-left: auto;
+      color: #fff;
+    }
+    .chat-msg.assistant {
+      background: var(--surface);
+      border: 1px solid var(--border);
+    }
+    .chat-msg .msg-header {
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+    .chat-msg.user .msg-header { color: rgba(255,255,255,0.6); }
+    .chat-msg.streaming { border-color: var(--accent); }
+    .chat-input-bar {
+      padding: 12px 16px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      gap: 10px;
+    }
+    .chat-input-bar textarea {
+      flex: 1;
+      min-height: 40px;
+      max-height: 120px;
+    }
+
+    /* 表格 */
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th { text-align: left; color: var(--muted); font-weight: 500; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+    td { padding: 8px 12px; border-bottom: 1px solid var(--border); }
+    tr:hover td { background: rgba(108,92,231,0.05); }
+
+    /* 空狀態 */
+    .empty { text-align: center; padding: 60px 20px; color: var(--muted); }
+
+    /* 彈窗 */
+    .modal-overlay {
+      position: fixed; inset: 0;
+      background: rgba(0,0,0,0.6);
+      display: flex; align-items: center; justify-content: center;
+      z-index: 100;
+    }
+    .modal {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 24px;
+      width: 460px;
+      max-width: 90vw;
+    }
+    .modal h3 { margin-bottom: 16px; }
+
+    /* 小說上傳區 */
+    .novel-area { margin-top: 16px; }
+    .novel-area textarea { width: 100%; min-height: 200px; }
+  </style>
+</head>
+<body>
+<div id="app">
+  <!-- 側欄 -->
+  <div class="sidebar">
+    <div class="sidebar-header">
+      <h2>Codex-Flow</h2>
+      <span>
+        <span class="status-dot" :class="healthOk ? 'ok' : 'err'"></span>
+        <span style="font-size:12px;color:var(--muted)">{{ healthOk ? '已連線' : '離線' }}</span>
+      </span>
+    </div>
+    <div style="padding:8px">
+      <button class="btn btn-primary" style="width:100%" @click="showCreateModal = true">+ 新建專案</button>
+    </div>
+    <div class="project-list">
+      <div v-if="projects.length === 0" style="text-align:center;padding:20px;color:var(--muted);font-size:13px">
+        尚無專案
+      </div>
+      <div
+        v-for="p in projects" :key="p.id"
+        class="project-item"
+        :class="{ active: currentProject?.id === p.id }"
+        @click="selectProject(p)"
+      >
+        <div>
+          <div class="name">{{ p.name }}</div>
+          <div class="meta">{{ p.type || '未分類' }} · {{ formatTime(p.createTime) }}</div>
+        </div>
+        <button class="btn btn-danger btn-sm" @click.stop="deleteProject(p.id)" title="刪除">✕</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 主區域 -->
+  <div class="main">
+    <template v-if="currentProject">
+      <!-- 工具列 -->
+      <div class="toolbar">
+        <strong>{{ currentProject.name }}</strong>
+        <span style="font-size:12px;color:var(--muted)">ID: {{ currentProject.id }}</span>
+        <span v-if="currentProject.artStyle" style="font-size:12px;color:var(--muted)">· {{ currentProject.artStyle }}</span>
+        <span v-if="currentProject.videoRatio" style="font-size:12px;color:var(--muted)">· {{ currentProject.videoRatio }}</span>
+      </div>
+
+      <!-- 分頁標籤 -->
+      <div class="tab-bar">
+        <div class="tab" :class="{active: tab==='chat'}" @click="tab='chat'">Agent 對話</div>
+        <div class="tab" :class="{active: tab==='novel'}" @click="tab='novel'">原著文本</div>
+        <div class="tab" :class="{active: tab==='script'}" @click="tab='script'">劇本</div>
+        <div class="tab" :class="{active: tab==='storyboard'}" @click="tab='storyboard'">分鏡</div>
+        <div class="tab" :class="{active: tab==='messages'}" @click="tab='messages'">訊息紀錄</div>
+      </div>
+
+      <!-- 對話分頁 -->
+      <div v-if="tab==='chat'" class="chat-box">
+        <div style="padding:10px 16px;border-bottom:1px solid var(--border);display:flex;gap:10px;align-items:center">
+          <label style="font-size:12px;color:var(--muted)">Agent:</label>
+          <select v-model="chatAgent" style="width:140px">
+            <option value="script">ScriptAgent (劇本)</option>
+            <option value="production">ProductionAgent (製作)</option>
+          </select>
+          <label style="font-size:12px;color:var(--muted)">模型:</label>
+          <input v-model="chatModelName" placeholder="留空自動選擇" style="width:160px" />
+          <span v-if="chatStatus" style="font-size:12px">
+            <span class="status-dot loading"></span>{{ chatStatus }}
+          </span>
+        </div>
+        <div class="chat-messages" ref="chatScroll">
+          <div v-if="chatMessages.length===0" class="empty">
+            選擇 Agent 後開始對話
+          </div>
+          <div v-for="(m, i) in chatMessages" :key="i" class="chat-msg" :class="[m.role, {streaming: m.streaming}]">
+            <div class="msg-header" v-if="m.name || m.section">{{ m.name || m.section }}</div>
+            <div>{{ m.content }}</div>
+          </div>
+        </div>
+        <div class="chat-input-bar">
+          <textarea
+            v-model="chatInput"
+            placeholder="輸入訊息..."
+            @keydown.enter.exact.prevent="sendChat"
+            :disabled="chatLoading"
+          ></textarea>
+          <button class="btn btn-primary" @click="sendChat" :disabled="chatLoading || !chatInput.trim()">發送</button>
+          <button v-if="chatLoading" class="btn btn-danger" @click="abortChat">停止</button>
+        </div>
+      </div>
+
+      <!-- 原著文本分頁 -->
+      <div v-if="tab==='novel'" class="content">
+        <div class="novel-area">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+            <h3>原著文本</h3>
+            <button class="btn btn-primary" @click="uploadNovel" :disabled="!novelText.trim()">上傳文本</button>
+          </div>
+          <p style="font-size:12px;color:var(--muted);margin-bottom:10px">
+            貼入小說文本，以 <code>---</code> 分隔章節（或整篇貼入作為單一章節）
+          </p>
+          <textarea v-model="novelText" placeholder="在此貼入小說文本..."></textarea>
+          <div v-if="novelUploadMsg" style="margin-top:8px;font-size:13px;color:var(--success)">{{ novelUploadMsg }}</div>
+        </div>
+      </div>
+
+      <!-- 劇本分頁 -->
+      <div v-if="tab==='script'" class="content">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">
+          <h3>劇本列表</h3>
+          <button class="btn btn-primary btn-sm" @click="loadScripts">重新載入</button>
+        </div>
+        <div v-if="scripts.length===0" class="empty">尚無劇本，請透過 Agent 對話產生</div>
+        <table v-else>
+          <thead><tr><th>ID</th><th>集數</th><th>名稱</th><th>內容預覽</th></tr></thead>
+          <tbody>
+            <tr v-for="s in scripts" :key="s.id" @click="viewScript=s" style="cursor:pointer">
+              <td>{{ s.id }}</td>
+              <td>{{ s.episodeIndex }}</td>
+              <td>{{ s.name }}</td>
+              <td style="max-width:400px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ s.content?.slice(0,100) }}</td>
+            </tr>
+          </tbody>
+        </table>
+        <!-- 劇本詳情彈窗 -->
+        <div v-if="viewScript" class="modal-overlay" @click.self="viewScript=null">
+          <div class="modal">
+            <h3>{{ viewScript.name || '劇本 #' + viewScript.id }}</h3>
+            <pre style="white-space:pre-wrap;max-height:60vh;overflow-y:auto;font-size:12px;line-height:1.6;background:var(--bg);padding:12px;border-radius:6px">{{ viewScript.content }}</pre>
+            <div style="margin-top:12px;text-align:right">
+              <button class="btn btn-primary btn-sm" @click="viewScript=null">關閉</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 分鏡分頁 -->
+      <div v-if="tab==='storyboard'" class="content">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">
+          <h3>分鏡列表</h3>
+          <button class="btn btn-primary btn-sm" @click="loadStoryboard">重新載入</button>
+        </div>
+        <div v-if="storyboard.length===0" class="empty">尚無分鏡，請透過 Agent 對話產生</div>
+        <table v-else>
+          <thead><tr><th>ID</th><th>幀序</th><th>Prompt</th><th>內容預覽</th></tr></thead>
+          <tbody>
+            <tr v-for="f in storyboard" :key="f.id">
+              <td>{{ f.id }}</td>
+              <td>{{ f.frameIndex }}</td>
+              <td style="max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ f.prompt?.slice(0,80) }}</td>
+              <td style="max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ f.content?.slice(0,80) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- 訊息紀錄分頁 -->
+      <div v-if="tab==='messages'" class="content">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">
+          <h3>Agent 訊息紀錄</h3>
+          <button class="btn btn-primary btn-sm" @click="loadMessages">重新載入</button>
+        </div>
+        <div v-if="messages.length===0" class="empty">尚無訊息紀錄</div>
+        <div v-else>
+          <div v-for="m in messages" :key="m.id" style="margin-bottom:8px;padding:10px;background:var(--surface);border-radius:6px;border:1px solid var(--border)">
+            <div style="display:flex;gap:10px;margin-bottom:4px">
+              <span style="font-size:12px;color:var(--accent)">{{ m.role }}</span>
+              <span v-if="m.name" style="font-size:12px;color:var(--muted)">{{ m.name }}</span>
+              <span style="font-size:11px;color:var(--muted);margin-left:auto">{{ formatTime(m.createTime) }}</span>
+            </div>
+            <div style="font-size:13px;white-space:pre-wrap;line-height:1.5">{{ m.content?.slice(0, 500) }}{{ m.content?.length > 500 ? '...' : '' }}</div>
+          </div>
+        </div>
+      </div>
+    </template>
+
+    <!-- 未選專案 -->
+    <div v-else class="content empty" style="display:flex;align-items:center;justify-content:center;flex:1">
+      <div>
+        <div style="font-size:48px;margin-bottom:16px">📋</div>
+        <div>請從左側選取或新建專案</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 新建專案彈窗 -->
+  <div v-if="showCreateModal" class="modal-overlay" @click.self="showCreateModal=false">
+    <div class="modal">
+      <h3>新建專案</h3>
+      <div class="form-row"><label>名稱 *</label><input v-model="newProject.name" placeholder="專案名稱" /></div>
+      <div class="form-row"><label>簡介</label><input v-model="newProject.intro" placeholder="專案簡介" /></div>
+      <div class="form-row"><label>類型</label><input v-model="newProject.type" placeholder="如：都市、奇幻、懸疑" /></div>
+      <div class="form-row"><label>畫風</label><input v-model="newProject.artStyle" placeholder="如：日系、寫實" /></div>
+      <div class="form-row">
+        <label>比例</label>
+        <select v-model="newProject.videoRatio">
+          <option value="16:9">16:9</option>
+          <option value="9:16">9:16</option>
+          <option value="1:1">1:1</option>
+        </select>
+      </div>
+      <div style="margin-top:16px;display:flex;gap:10px;justify-content:flex-end">
+        <button class="btn" style="background:var(--border);color:var(--text)" @click="showCreateModal=false">取消</button>
+        <button class="btn btn-primary" :disabled="!newProject.name.trim()" @click="createProject">建立</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const { createApp, ref, reactive, nextTick, watch, onMounted } = Vue;
+
+const API = window.location.origin;
+
+createApp({
+  setup() {
+    // 健康檢查
+    const healthOk = ref(false);
+    async function checkHealth() {
+      try {
+        const r = await fetch(`${API}/api/cf/health`);
+        healthOk.value = r.ok;
+      } catch { healthOk.value = false; }
+    }
+
+    // 專案列表
+    const projects = ref([]);
+    const currentProject = ref(null);
+    async function loadProjects() {
+      try {
+        const r = await fetch(`${API}/api/cf/project`);
+        projects.value = await r.json();
+      } catch (e) { console.error('載入專案失敗:', e); }
+    }
+    async function selectProject(p) {
+      currentProject.value = p;
+      tab.value = 'chat';
+      chatMessages.value = [];
+      await Promise.all([loadScripts(), loadStoryboard(), loadMessages()]);
+    }
+
+    // 新建專案
+    const showCreateModal = ref(false);
+    const newProject = reactive({ name: '', intro: '', type: '', artStyle: '', videoRatio: '16:9' });
+    async function createProject() {
+      try {
+        const r = await fetch(`${API}/api/cf/project`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(newProject),
+        });
+        const data = await r.json();
+        showCreateModal.value = false;
+        Object.assign(newProject, { name: '', intro: '', type: '', artStyle: '', videoRatio: '16:9' });
+        await loadProjects();
+        const created = projects.value.find(p => p.id === data.id);
+        if (created) selectProject(created);
+      } catch (e) { alert('建立失敗: ' + e.message); }
+    }
+
+    // 刪除專案
+    async function deleteProject(id) {
+      if (!confirm('確定刪除此專案？所有相關資料將一併刪除。')) return;
+      await fetch(`${API}/api/cf/project/${id}`, { method: 'DELETE' });
+      if (currentProject.value?.id === id) currentProject.value = null;
+      await loadProjects();
+    }
+
+    // 分頁
+    const tab = ref('chat');
+
+    // 原著文本
+    const novelText = ref('');
+    const novelUploadMsg = ref('');
+    async function uploadNovel() {
+      if (!currentProject.value) return;
+      const parts = novelText.value.split(/\n---\n/);
+      const chapters = parts.map((content, i) => ({ chapterIndex: i, content: content.trim() }));
+      const r = await fetch(`${API}/api/cf/project/${currentProject.value.id}/novel`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chapters }),
+      });
+      const data = await r.json();
+      novelUploadMsg.value = `已上傳 ${data.count} 個章節`;
+      setTimeout(() => novelUploadMsg.value = '', 3000);
+    }
+
+    // 劇本
+    const scripts = ref([]);
+    const viewScript = ref(null);
+    async function loadScripts() {
+      if (!currentProject.value) return;
+      try {
+        const r = await fetch(`${API}/api/cf/script/${currentProject.value.id}`);
+        scripts.value = await r.json();
+      } catch { scripts.value = []; }
+    }
+
+    // 分鏡
+    const storyboard = ref([]);
+    async function loadStoryboard() {
+      if (!currentProject.value) return;
+      try {
+        const r = await fetch(`${API}/api/cf/production/${currentProject.value.id}/storyboard`);
+        storyboard.value = await r.json();
+      } catch { storyboard.value = []; }
+    }
+
+    // 訊息紀錄
+    const messages = ref([]);
+    async function loadMessages() {
+      if (!currentProject.value) return;
+      try {
+        const r = await fetch(`${API}/api/cf/production/${currentProject.value.id}/messages`);
+        messages.value = await r.json();
+      } catch { messages.value = []; }
+    }
+
+    // Socket.IO 聊天
+    const chatAgent = ref('script');
+    const chatModelName = ref('');
+    const chatInput = ref('');
+    const chatMessages = ref([]);
+    const chatLoading = ref(false);
+    const chatStatus = ref('');
+    const chatScroll = ref(null);
+    let socket = null;
+    let currentConvId = null;
+    // 追蹤當前正在串流的 section 訊息索引
+    let streamingIdx = -1;
+
+    function initSocket() {
+      socket = io(`${API}/cf-chat`, { transports: ['websocket', 'polling'] });
+      socket.on('connect', () => console.log('[socket] connected'));
+      socket.on('disconnect', () => console.log('[socket] disconnected'));
+
+      socket.on('chat:section-start', (data) => {
+        chatMessages.value.push({
+          role: 'assistant',
+          name: data.name || data.role,
+          section: data.role,
+          content: '',
+          streaming: true,
+        });
+        streamingIdx = chatMessages.value.length - 1;
+        chatStatus.value = `${data.name || data.role} 回應中...`;
+        scrollChat();
+      });
+
+      socket.on('chat:chunk', (data) => {
+        if (streamingIdx >= 0 && streamingIdx < chatMessages.value.length) {
+          chatMessages.value[streamingIdx].content += data.content;
+        }
+        scrollChat();
+      });
+
+      socket.on('chat:section-end', () => {
+        if (streamingIdx >= 0 && streamingIdx < chatMessages.value.length) {
+          chatMessages.value[streamingIdx].streaming = false;
+        }
+        streamingIdx = -1;
+        chatStatus.value = '';
+      });
+
+      socket.on('chat:complete', () => {
+        chatLoading.value = false;
+        chatStatus.value = '';
+        currentConvId = null;
+        // 自動重新載入資料
+        loadScripts();
+        loadStoryboard();
+        loadMessages();
+      });
+
+      socket.on('chat:error', (data) => {
+        chatLoading.value = false;
+        chatStatus.value = '';
+        currentConvId = null;
+        chatMessages.value.push({
+          role: 'assistant',
+          name: '系統錯誤',
+          content: `[${data.kind}] ${data.message}`,
+          streaming: false,
+        });
+        scrollChat();
+      });
+    }
+
+    function sendChat() {
+      if (!chatInput.value.trim() || chatLoading.value || !currentProject.value) return;
+      const text = chatInput.value.trim();
+      chatMessages.value.push({ role: 'user', name: '', content: text, streaming: false });
+      chatInput.value = '';
+      chatLoading.value = true;
+      chatStatus.value = '等待 Agent 回應...';
+      scrollChat();
+
+      socket.emit('chat:start', {
+        projectId: currentProject.value.id,
+        agent: chatAgent.value,
+        text,
+        modelName: chatModelName.value || undefined,
+      });
+    }
+
+    function abortChat() {
+      if (currentConvId && socket) {
+        socket.emit('chat:abort', { conversationId: currentConvId });
+      }
+      chatLoading.value = false;
+      chatStatus.value = '已中斷';
+    }
+
+    function scrollChat() {
+      nextTick(() => {
+        if (chatScroll.value) {
+          chatScroll.value.scrollTop = chatScroll.value.scrollHeight;
+        }
+      });
+    }
+
+    // 工具
+    function formatTime(ts) {
+      if (!ts) return '';
+      const d = new Date(Number(ts));
+      return d.toLocaleDateString('zh-TW') + ' ' + d.toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' });
+    }
+
+    // 初始化
+    onMounted(() => {
+      checkHealth();
+      loadProjects();
+      initSocket();
+      setInterval(checkHealth, 10000);
+    });
+
+    return {
+      healthOk, projects, currentProject, showCreateModal, newProject,
+      tab, novelText, novelUploadMsg, scripts, viewScript, storyboard, messages,
+      chatAgent, chatModelName, chatInput, chatMessages, chatLoading, chatStatus, chatScroll,
+      loadProjects, selectProject, createProject, deleteProject,
+      uploadNovel, loadScripts, loadStoryboard, loadMessages,
+      sendChat, abortChat, formatTime,
+    };
+  },
+}).mount('#app');
+</script>
+</body>
+</html>
